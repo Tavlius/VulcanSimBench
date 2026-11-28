@@ -143,8 +143,11 @@ end
 ---------------------------------------------------------------------------
 -- Tooltip parsers (pure functions; tested directly).
 ---------------------------------------------------------------------------
-local GENERIC_RANGE = "^%s*([%d%.,]+)%s*%-%s*([%d%.,]+)%s"
+local GENERIC_RANGE = "^%s*([%d%.,]+)%s*%-%s*([%d%.,]+)%s*"
 local GENERIC_DECIMAL = "(%d+[%.,]%d+)"
+-- A speed can be a whole number ("Speed 3"): the decimal pattern
+-- alone would read no speed at all and drop the weapon.
+local GENERIC_NUMBER = "(%d+[%.,]?%d*)"
 
 -- Weapon base damage and speed: { min =, max =, speed = } or nil.
 function ns.ParseWeapon(lines)
@@ -165,7 +168,7 @@ function ns.ParseWeapon(lines)
       end
       if a and b then
         lo, hi = ns.ToNumber(a), ns.ToNumber(b)
-        if l.right then speed = ns.ToNumber(l.right:match(GENERIC_DECIMAL)) end
+        if l.right then speed = ns.ToNumber(l.right:match(GENERIC_NUMBER)) end
         break
       end
     end
@@ -174,7 +177,7 @@ function ns.ParseWeapon(lines)
     -- Some layouts put speed on its own line.
     for _, l in ipairs(lines) do
       local r = l.right or ""
-      local s = r:match(GENERIC_DECIMAL)
+      local s = r:match(GENERIC_NUMBER)
       if s then speed = ns.ToNumber(s); break end
     end
   end
@@ -277,8 +280,12 @@ function ns.CollectGear(data, missing)
       if stats and cached and not next(stats) and TooltipShowsStats(slot) then stats = nil end
       -- A loaded item with no stats at all (a plain trinket) is read, not
       -- missing, unless its tooltip shows stats ("+20 Agility", "300 Armor").
+      -- The tooltip must actually have been read: an unavailable tooltip
+      -- is no evidence the item has no stats, so without one the item
+      -- stays unread instead of passing as an empty success.
       local statsFn = (C_Item and C_Item.GetItemStats) or GetItemStats
-      if not stats and cached and type(statsFn) == "function" and not TooltipShowsStats(slot) then stats = {} end
+      if not stats and cached and type(statsFn) == "function"
+        and ns.TooltipLines("inv", slot) and not TooltipShowsStats(slot) then stats = {} end
       if not stats and not ns.NO_STAT_SLOTS[slot] then unread[#unread + 1] = slot end
       if stats then
         -- A shirt or tabard reading fine says nothing about the real gear.
@@ -286,9 +293,17 @@ function ns.CollectGear(data, missing)
         -- Two game keys can mean one stat (ITEM_MOD_HIT_RATING_SHORT and
         -- ITEM_MOD_HIT_MELEE_RATING_SHORT): within one item keep the larger,
         -- never the sum. Unknown keys are noted so "Equip:" text can't double them.
-        local mine, unknown = {}, false
+        local mine, unknown, invalid = {}, false, false
         for k, v in pairs(stats) do
+          local raw = v
           v = ns.num(v)
+          -- A numeric value that is there but unreadable (secret, NaN,
+          -- infinite) is dropped from the totals; that must be said, or
+          -- the partial totals pass as complete. (Detected via IsSecret
+          -- and type only: a secret value is never compared, not even
+          -- against nil -- see ns.num.)
+          if v == nil and type(k) == "string" and not ns.STAT_SKIP[k]
+            and (ns.IsSecret(raw) or type(raw) == "number") then invalid = true end
           if v and type(k) == "string" and not ns.STAT_SKIP[k] and v ~= 0 then
             local name = ns.StatName(k)
             if name and name ~= "" then
@@ -300,6 +315,9 @@ function ns.CollectGear(data, missing)
         for name, v in pairs(mine) do data.itemStats[name] = (data.itemStats[name] or 0) + v end
         data.perItem[slot] = mine
         if unknown then data.unknownStatSlots = data.unknownStatSlots or {}; data.unknownStatSlots[slot] = true end
+        -- Totals for this item are short by the unreadable values:
+        -- the slot joins the unread list, so the export says so.
+        if invalid and not ns.NO_STAT_SLOTS[slot] then unread[#unread + 1] = slot end
       end
       -- Set pieces (setID is GetItemInfo's 16th value). Set bonuses are read
       -- from the tooltip in CollectSetBonuses.
@@ -570,7 +588,8 @@ end
 -- the item already reports is never added twice.
 function ns.CollectEquipEffects(data)
   data.equipFill = {}
-  local prefix = ns.str(ITEM_SPELL_TRIGGER_ONEQUIP) or "Equip:"
+  local prefix = (ns.str(ITEM_SPELL_TRIGGER_ONEQUIP) or "Equip:"):gsub("%s+$", "")
+  if prefix == "" then prefix = "Equip:" end
   local unknown = data.unknownStatSlots or {}
   for _, g in ipairs(data.gear or {}) do
     local mine = data.perItem[g.slot]
@@ -735,9 +754,13 @@ function ns.CollectTraitTalents(data, missing)
   local config = ns.num(ns.try(CT.GetActiveConfigID))
   local info = config and ns.try(TR.GetConfigInfo, config)
   if not (plainTable(info) and plainTable(info.treeIDs)) then return false end
-  local nodes, bad, rankOf = 0, false, {}
+  local nodes, bad, rankOf, disputed = 0, false, {}, {}
   for _, tree in ipairs(info.treeIDs) do
     local list = ns.try(TR.GetTreeNodes, tree)
+    if not plainTable(list) then
+      bad = true   -- a declared tree whose nodes couldn't be listed at all:
+                   -- its talents are absent, and that must not read as unspent
+    end
     if plainTable(list) then
       for _, id in ipairs(list) do
         local spell, rank, read = TraitNode(TR, config, id)
@@ -749,9 +772,12 @@ function ns.CollectTraitTalents(data, missing)
             bad = true   -- an unreadable rank
           else
             -- One spell on two nodes (a Hunter's tree on 7 Nov: Lightning Reflexes twice, one node never ranked):
-            -- one rank, unless the nodes disagree, which can't be exported as one rank.
+            -- one rank, unless the nodes disagree. A disagreement has no
+            -- honest single rank -- not even the maximum, which would
+            -- invent a talent state -- so the spell is left out entirely
+            -- and the export is flagged (bad -> miss=talents).
             local r, was = math.floor(rank), rankOf[spell]
-            if was and was > 0 and r > 0 and was ~= r then bad = true end
+            if was and was > 0 and r > 0 and was ~= r then bad = true; disputed[spell] = true end
             if not was or r > was then rankOf[spell] = r end
           end
         elseif rank and rank > 0 then
@@ -762,7 +788,7 @@ function ns.CollectTraitTalents(data, missing)
   end
   if nodes == 0 then return false end
   local ranked = {}
-  for spell, r in pairs(rankOf) do if r > 0 then ranked[#ranked + 1] = { spell = spell, rank = r } end end
+  for spell, r in pairs(rankOf) do if r > 0 and not disputed[spell] then ranked[#ranked + 1] = { spell = spell, rank = r } end end
   table.sort(ranked, function(a, b) return a.spell < b.spell end)
   data.traitTalents = { ranked = ranked, nodes = nodes }
   if bad then missing[#missing + 1] = "talents" end
@@ -846,14 +872,24 @@ function ns.CollectSheet(data, missing)
       local _, eff, pos, neg = ns.try(UnitStat, "player", i)
       eff, pos, neg = ns.num(eff), ns.num(pos), ns.num(neg)
       sh[key] = eff
-      if eff then bs[key] = eff - (pos or 0) - (neg or 0) end
+      -- The base value is eff minus both buffs; with either buff
+      -- unreadable it cannot be derived, and substituting 0 would
+      -- export the buffed value as the base. Omit it and say so.
+      if eff then
+        if pos and neg then bs[key] = eff - pos - neg
+        else missing[#missing + 1] = "sheet." .. key .. ".base" end
+      end
     end
   end
   local function power(fn)
     local base, pos, neg = ns.try(fn, "player")
     base, pos, neg = ns.num(base), ns.num(pos), ns.num(neg)
     if not base then return nil, nil end
-    return base + (pos or 0) + (neg or 0), base
+    -- Same rule: the buffed total needs both buffs; the base value
+    -- itself is read directly and stays honest either way. A nil
+    -- total is reported by the sheet check below (sheet.ap etc.).
+    if pos and neg then return base + pos + neg, base end
+    return nil, base
   end
   sh.ap, bs.ap = power(UnitAttackPower)
   sh.rap, bs.rap = power(UnitRangedAttackPower)
@@ -956,6 +992,10 @@ function ns.Warnings(data)
   elseif miss.talentapi then
     w[#w + 1] = "The game's talent functions didn't answer, so talents aren't in the string."
       .. " Type /simx debug, Ctrl+C, and attach it to a bug report on the add-on's issues page."
+  elseif miss.talents and data.traitTalents then
+    -- Forever's trait talents WERE read and exported, just not
+    -- completely: the "no talent functions" text below would be wrong.
+    w[#w + 1] = "Couldn't read all your talents; check them in the sim, or open your talent window once and export again."
   elseif miss.talents and not data.talents then
     w[#w + 1] = "Couldn't find your talents (this client has no talent functions SimBench knows). Pick them in the sim."
   elseif miss.talents then

@@ -274,6 +274,7 @@ local HELP = {
   "/simx - export gear, talents and stats for the sim (out of combat)",
   "/simx sim - the sim's web address (vulcanaddons.com/sim)",
   "/simx last - show the last export again",
+  "/simx unified - the unified suite export (character + runs + sessions + quests)",
   "/simx check - what this client supports and what an export reads",
   "/simx items - raw stats of each equipped item",
   "/simx verify - paste a string to check it's complete",
@@ -289,6 +290,8 @@ function ns.Slash(msg)
     ns.Export()
   elseif cmd == "sim" then
     ns.ShowSimURL()
+  elseif cmd == "unified" then
+    ns.ExportUnified()
   elseif cmd == "last" then
     local s = VulcanSimBenchCharDB and VulcanSimBenchCharDB.last
     if s then

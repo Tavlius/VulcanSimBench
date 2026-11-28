@@ -30,6 +30,7 @@ Any notes (for example "Found your quiver but couldn't read its haste") appear u
 | `/simx` (or `/simx export`) | Export (out of combat) |
 | `/simx sim` | The sim's web address, in a box you can copy |
 | `/simx last` | Show this character's last export again |
+| `/simx unified` | The unified suite export: this character's string plus a section from each other Vulcan add-on you have (RunBook runs, GrindWatch sessions, DuoQuest quests), in one container the sim site reads whole |
 | `/simx check` | What your client supports and what an export reads right now (talents, weapons, sets, stat totals), and whether your saved data loaded |
 | `/simx items` | Raw stats of each equipped item, for checking stat names |
 | `/simx verify` | Opens a box: paste a string to check it's complete |
@@ -82,7 +83,7 @@ One ASCII line (UTF-8 if tree names are localized). Lists use `,`, sub-fields `:
 | `tr` | Ranks per talent, by tier then column, per tree; absent if the client only gives tree totals | `0505...-3500...-0` |
 | `tn` | Tree names (spaces as `+`) | `Beast+Mastery,...` |
 | `ts` | Forever's talents: each ranked talent as `spellID:rank`, by spell ID (instead of `tal`, `tr` and `tn`, which Forever's client can't give) | `19552:5,24293:1` |
-| `tsn` | How many talent nodes the add-on read (with no `ts`: none spent) | `52` |
+| `tsn` | How many talent nodes naming a talent spell the add-on read (with no `ts`: none spent) | `52` |
 | `g` | `slot:itemID:enchantID[:loc]` (slot 0 = ammo; loc on 16-18) | `16:12784:1900:2H` |
 | `w` | `slot:min:max:speed[:loc]` weapon base damage | `18:82:124:3.3:RG` |
 | `ammo` | Ammo damage per second | `17.5` |

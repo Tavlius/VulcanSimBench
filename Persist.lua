@@ -14,7 +14,9 @@
 -- restart. If both files fail at once, it looks like a first install.)
 --
 -- To retire it: delete this file, its TOC line and the "## SavedVariables:" line.
--- Commands.lua only reaches it through `ns.Persist` guards.
+-- Commands.lua only reaches it through `ns.Persist` guards, and Unified.lua
+-- reads CharKey through the same guard with its own fallback copy, so the
+-- unified export keeps its exporter identity (and P0 token) after retirement.
 local _, ns = ...
 local P = {}
 ns.Persist = P
@@ -83,7 +85,10 @@ local function WriteMarkers()
   if type(VulcanSimBenchDB) ~= "table" then VulcanSimBenchDB = {} end
   local db = VulcanSimBenchDB
   if type(db.chars) ~= "table" then db.chars = {} end
-  db.chars[key] = time()
+  -- A failed or nil time() must never delete the marker it failed to
+  -- refresh: assigning nil would erase this character from the list.
+  local t = ns.try(time)
+  if type(t) == "number" then db.chars[key] = t end
   local keys = {}
   for k, v in pairs(db.chars) do
     if type(k) ~= "string" or type(v) ~= "number" then db.chars[k] = nil else keys[#keys + 1] = k end
