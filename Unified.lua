@@ -44,13 +44,15 @@ local function Registry()
   -- the assembler selects the highest spec it supports.
   if type(r.Register) ~= "function" then
     r.Register = function(spec, provider)
-      if type(spec) ~= "number" or spec < 1 or spec ~= math.floor(spec) then return false end
+      -- (A positive finite integer: math.huge passes a floor check, so
+      -- finiteness is stated outright — the DuoQuest cycle's IsPosInt form.)
+      if type(spec) ~= "number" or spec < 1 or spec ~= math.floor(spec) or spec >= math.huge then return false end
       if type(provider) ~= "table" then return false end
       local tag = provider.tag
       if type(tag) ~= "string" or not tag:match("^[A-Z][A-Z]$") then return false end
       if tag == "SB" then return false end   -- SB is SimBench's own section
       if type(provider.version) ~= "number" or provider.version < 1
-        or provider.version ~= math.floor(provider.version) then return false end
+        or provider.version ~= math.floor(provider.version) or provider.version >= math.huge then return false end
       if type(provider.section) ~= "function" then return false end
       local bySpec = r.providers[tag]
       if type(bySpec) ~= "table" then bySpec = {}; r.providers[tag] = bySpec end
